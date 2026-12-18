@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Private Invoice Agent — encrypted invoice links for freelancers</title>
+<meta name="description" content="Create an invoice link that is encrypted in your browser. The key never leaves your device; anyone without the full link sees only ciphertext.">
+<style>
+  :root{--bg:#0b1020;--card:#141a30;--line:#26304f;--text:#e8ecf8;--muted:#9aa6c7;--accent:#6ee7b7;--accent2:#38bdf8;--red:#f87171;--amber:#fbbf24;--green:#34d399}
+  *{box-sizing:border-box} body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--text)}
+  .wrap{max-width:880px;margin:0 auto;padding:28px 18px 60px}
+  header{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
+  h1{font-size:28px;margin:6px 0 2px} .sub{color:var(--muted);margin:0 0 18px;max-width:640px;line-height:1.5}
+  .badge{border:1px solid var(--line);border-radius:999px;padding:4px 12px;font-size:12px;color:var(--accent);white-space:nowrap}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px;margin:16px 0}
+  label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
+  input,textarea,select{width:100%;background:#0e1430;border:1px solid var(--line);border-radius:10px;color:var(--text);padding:11px 12px;font-size:15px}
+  .row{display:grid;grid-template-columns:1fr 1fr;gap:14px} @media(max-width:640px){.row{grid-template-columns:1fr}}
+  button{background:var(--accent);color:#06251a;border:0;border-radius:10px;padding:12px 18px;font-size:15px;font-weight:700;cursor:pointer}
+  button.secondary{background:transparent;color:var(--accent2);border:1px solid var(--accent2)}
+  button:disabled{opacity:.45;cursor:not-allowed}
+  .actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:18px}
+  .score{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+  .scoreNum{font-size:44px;font-weight:800;line-height:1}
+  .bar{flex:1;min-width:180px;height:12px;background:#0e1430;border-radius:999px;overflow:hidden}
+  .bar>div{height:100%;border-radius:999px;transition:width .3s}
+  ul.findings{margin:12px 0 0;padding-left:18px;line-height:1.65;color:var(--muted)} ul.findings b{color:var(--text)}
+  .linkbox{word-break:break-all;background:#0e1430;border:1px dashed var(--line);border-radius:10px;padding:12px;font-size:13px;line-height:1.5}
+  .qr{display:flex;justify-content:center;padding:14px;background:#fff;border-radius:12px;width:fit-content;margin:14px auto}
+  .kv{display:grid;grid-template-columns:150px 1fr;gap:8px 14px;line-height:1.5} .kv dt{color:var(--muted)} .kv dd{margin:0;word-break:break-all}
+  .note{color:var(--muted);font-size:13px;line-height:1.6}
+  .hidden{display:none} .ok{color:var(--green)} .warn{color:var(--amber)} .bad{color:var(--red)}
+  footer{color:var(--muted);font-size:13px;line-height:1.6;margin-top:26px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Private Invoice Agent</h1>
+      <p class="sub">Send an invoice as an encrypted link. The invoice is encrypted in your browser with AES-GCM, and the key lives only in the link fragment (<code>#…</code>) — fragments are never sent to a server. Whoever holds the full link can read it; everyone else sees ciphertext.</p>
+    </div>
+    <span class="badge">LLM-assisted prototype</span>
+  </header>
+
+  <!-- Creator view -->
+  <section id="creator">
+    <div class="card">
+      <h2 style="margin-top:0">1 · Create invoice</h2>
+      <div class="row">
+        <div><label for="client">Client name (stays encrypted)</label><input id="client" placeholder="e.g. Acme Studio"></div>
+        <div><label for="from">Your name / brand</label><input id="from" placeholder="e.g. Cuong — design &amp; build"></div>
+      </div>
+      <div class="row">
+        <div><label for="amount">Amount</label><input id="amount" inputmode="decimal" placeholder="e.g. 1237.41"></div>
+        <div><label for="currency">Currency / token</label>
+          <select id="currency"><option>USDT</option><option>USDC</option><option>BNB</option><option>USD</option><option>EUR</option></select></div>
+      </div>
+      <label for="address">Receiving address (BEP-20 / EVM)</label>
+      <input id="address" placeholder="0x…" autocomplete="off" spellcheck="false">
+      <label for="memo">Memo shown to payer</label>
+      <textarea id="memo" rows="2" placeholder="e.g. Invoice #1042 for Acme landing page, due Friday 18:00"></textarea>
+      <div class="row">
+        <div><label for="due">Due date (optional)</label><input id="due" type="date"></div>
+        <div><label for="dueTime">Due time (optional, leaks routine)</label><input id="dueTime" type="time"></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2 style="margin-top:0">2 · Metadata leak score</h2>
+      <div class="score">
+        <div class="scoreNum" id="scoreNum">100</div>
+        <div class="bar"><div id="scoreBar" style="width:100%;background:var(--green)"></div></div>
+        <div id="scoreBand" class="ok"><b>Green</b> — low leak</div>
+      </div>
+      <ul class="findings" id="findings"></ul>
+      <div class="actions">
+        <button class="secondary" id="fixBtn" type="button">Fix leaks for me</button>
+      </div>
+      <p class="note">Scoring runs locally. Reused receiving addresses are remembered only in this browser (localStorage) so the agent can warn you — nothing is uploaded.</p>
+    </div>
+
+    <div class="card">
+      <h2 style="margin-top:0">3 · Encrypted link</h2>
+      <div class="actions" style="margin-top:0">
+        <button id="createBtn" type="button">Encrypt &amp; create link</button>
+        <button class="secondary hidden" id="copyBtn" type="button">Copy link</button>
+      </div>
+      <div id="linkOut" class="hidden" style="margin-top:14px">
+        <div class="linkbox" id="linkText"></div>
+        <div class="qr" id="qrBox"></div>
+        <p class="note">Share the link (or QR) with your client only. The decryption key is inside the <code>#fragment</code>; this page's server never receives it. If the link leaks, the invoice leaks — treat it like the invoice itself.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- Payer view -->
+  <section id="payer" class="hidden">
+    <div class="card">
+      <h2 style="margin-top:0">Invoice</h2>
+      <div id="payerBody"></div>
+      <div class="qr hidden" id="payQr"></div>
+      <p class="note">This invoice was decrypted locally in your browser from the link fragment. The server that hosted this page only ever saw ciphertext — it does not know the client, the amount, or the memo.</p>
+      <div class="actions"><button class="secondary" id="newBtn" type="button">Create my own private invoice</button></div>
+    </div>
+  </section>
+
+  <footer>
+    Honest scope: this is a client-side encryption + metadata-hygiene prototype built with LLM assistance for the BNB Chain Privacy Hackathon (AnomaPay track). It does <b>not</b> hide amounts or addresses on a public blockchain, is not an AnomaPay integration, and has not been audited. On-chain payment privacy needs a shielded payment rail; this tool fixes the invoice-sharing layer, where freelancers leak client names and income today.
+  </footer>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const b64url = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
+const unb64url = s => Uint8Array.from(atob(s.replace(/-/g,"+").replace(/_/g,"/")), c => c.charCodeAt(0));
+
+/* ---------- Metadata leak scoring ---------- */
+const PII_PATTERNS = [
+  {re:/[\w.+-]+@[\w-]+\.[\w.]+/, label:"an email address"},
+  {re:/(\+?\d[\s-]?){9,}/, label:"a phone-like number"},
+  {re:/#\s?\d{3,}/, label:"an invoice/reference number"},
+  {re:/\b(invoice|contract|project|client|salary|payroll)\b/i, label:"work-identifying words"}
+];
+function usedAddresses(){ try{return JSON.parse(localStorage.getItem("pia_used_addresses")||"[]")}catch{return[]} }
+function rememberAddress(a){ const u=usedAddresses(); if(a && !u.includes(a)){u.push(a); localStorage.setItem("pia_used_addresses",JSON.stringify(u));} }
+
+function scoreInvoice(v){
+  let score=100; const findings=[];
+  // Memo identity leak (-35)
+  const memoHits = PII_PATTERNS.filter(p=>p.re.test(v.memo)).map(p=>p.label);
+  const clientInMemo = v.client && v.memo.toLowerCase().includes(v.client.trim().toLowerCase()) && v.client.trim().length>2;
+  if(clientInMemo) memoHits.unshift("the client name");
+  if(memoHits.length){ score-=35; findings.push({pts:-35, html:`<b>Memo leaks identity</b> (${memoHits.join(", ")}). Anyone who sees the payment memo can link it to your client and income. Fix: use a generic memo like “Payment”.`}); }
+  // Address reuse / identity (-30)
+  const addr=(v.address||"").trim();
+  if(/\.eth$/i.test(addr) || (addr && !/^0x[0-9a-fA-F]{40}$/.test(addr) && addr.length>3)){
+    score-=30; findings.push({pts:-30, html:`<b>Receiving address is identifying</b> (name-like address). A public name ties every payment to you. Fix: use a fresh plain address for this invoice.`});
+  } else if(addr && usedAddresses().includes(addr.toLowerCase())){
+    score-=30; findings.push({pts:-30, html:`<b>Receiving address reused</b>. This browser has seen this address on an earlier invoice, so payments can be clustered. Fix: generate a fresh address per client/invoice.`});
+  }
+  // Distinctive amount + time (-20)
+  const amt=parseFloat(v.amount);
+  const oddAmount = Number.isFinite(amt) && Math.abs(amt*100 - Math.round(amt*100))<1e-9 && (Math.round(amt*100)%100!==0) && String(v.amount).replace(/[^0-9]/g,"").length>=5;
+  if(oddAmount && (v.dueTime || /\b\d{1,2}:\d{2}\b/.test(v.memo))){
+    score-=20; findings.push({pts:-20, html:`<b>Amount + time are a fingerprint</b> (${v.amount} at a fixed time). A unique amount paid at a predictable hour is easy to match. Fix: drop the exact due time and reference codes.`});
+  } else if(oddAmount){
+    score-=10; findings.push({pts:-10, html:`<b>Distinctive amount</b> (${v.amount}). Odd cents make this payment searchable. Consider rounding where the client agrees.`});
+  }
+  if(!addr) findings.push({pts:0, html:`<b>No receiving address yet</b> — add one before sending.`});
+  score=Math.max(0,score);
+  return {score, findings};
+}
+function readForm(){ return {client:$("client").value, from:$("from").value, amount:$("amount").value.trim(), currency:$("currency").value, address:$("address").value.trim(), memo:$("memo").value, due:$("due").value, dueTime:$("dueTime").value}; }
+function renderScore(){
+  const {score,findings}=scoreInvoice(readForm());
+  $("scoreNum").textContent=score;
+  const bar=$("scoreBar"); bar.style.width=score+"%";
+  const band=$("scoreBand");
+  if(score>=85){bar.style.background="var(--green)";band.className="ok";band.innerHTML="<b>Green</b> — low leak";}
+  else if(score>=60){bar.style.background="var(--amber)";band.className="warn";band.innerHTML="<b>Yellow</b> — fix before sending";}
+  else {bar.style.background="var(--red)";band.className="bad";band.innerHTML="<b>Red</b> — do not send yet";}
+  $("findings").innerHTML = findings.length ? findings.map(f=>`<li>${f.pts?`<b>${f.pts}</b> · `:""}${f.html}</li>`).join("") : "<li>No leaks detected in memo, address reuse, or amount/time pattern.</li>";
+  return score;
+}
+["client","from","amount","currency","address","memo","due","dueTime"].forEach(id=>$(id).addEventListener("input",renderScore));
+
+$("fixBtn").addEventListener("click",()=>{
+  // Generic memo, drop exact due time. Address/amount need human choice, so we only advise.
+  if($("memo").value.trim()) $("memo").value="Payment";
+  $("dueTime").value="";
+  renderScore();
+});
+
+/* ---------- Encryption (AES-GCM, key in fragment) ---------- */
+async function encryptInvoice(v){
+  const key=await crypto.subtle.generateKey({name:"AES-GCM",length:256},true,["encrypt","decrypt"]);
+  const iv=crypto.getRandomValues(new Uint8Array(12));
+  const plain=new TextEncoder().encode(JSON.stringify({...v, createdAt:new Date().toISOString()}));
+  const cipher=await crypto.subtle.encrypt({name:"AES-GCM",iv},key,plain);
+  const rawKey=await crypto.subtle.exportKey("raw",key);
+  return {data:b64url(cipher), iv:b64url(iv), k:b64url(rawKey)};
+}
+async function decryptInvoice(data,iv,k){
+  const key=await crypto.subtle.importKey("raw",unb64url(k),{name:"AES-GCM"},false,["decrypt"]);
+  const plain=await crypto.subtle.decrypt({name:"AES-GCM",iv:unb64url(iv)},key,unb64url(data));
+  return JSON.parse(new TextDecoder().decode(plain));
+}
+function drawQr(el,text){
+  el.innerHTML="";
+  try{ const qr=qrcode(0,"M"); qr.addData(text); qr.make(); el.innerHTML=qr.createSvgTag({cellSize:4,margin:8}); }
+  catch(e){ el.textContent=text; }
+}
+$("createBtn").addEventListener("click",async()=>{
+  const v=readForm();
+  if(!v.amount || !v.address){ alert("Add an amount and a receiving address first."); return; }
+  const enc=await encryptInvoice(v);
+  const link=`${location.origin}${location.pathname}#d=${enc.data}&iv=${enc.iv}&k=${enc.k}`;
+  $("linkText").textContent=link;
+  $("linkOut").classList.remove("hidden"); $("copyBtn").classList.remove("hidden");
+  drawQr($("qrBox"),link);
+  rememberAddress(v.address.toLowerCase());
+  renderScore();
+});
+$("copyBtn").addEventListener("click",async()=>{
+  await navigator.clipboard.writeText($("linkText").textContent);
+  $("copyBtn").textContent="Copied ✓"; setTimeout(()=>$("copyBtn").textContent="Copy link",1600);
+});
+
+/* ---------- Payer view ---------- */
+async function maybePayer(){
+  const h=new URLSearchParams(location.hash.slice(1));
+  if(!h.get("d")||!h.get("k")){ renderScore(); return; }
+  $("creator").classList.add("hidden"); $("payer").classList.remove("hidden");
+  try{
+    const v=await decryptInvoice(h.get("d"),h.get("iv"),h.get("k"));
+    const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+    $("payerBody").innerHTML=`<dl class="kv">
+      <dt>From</dt><dd>${esc(v.from)||"—"}</dd>
+      <dt>Billed to</dt><dd>${esc(v.client)||"—"}</dd>
+      <dt>Amount</dt><dd><b>${esc(v.amount)} ${esc(v.currency)}</b></dd>
+      <dt>Pay to</dt><dd>${esc(v.address)}</dd>
+      <dt>Memo</dt><dd>${esc(v.memo)||"—"}</dd>
+      ${v.due?`<dt>Due</dt><dd>${esc(v.due)}${v.dueTime?" "+esc(v.dueTime):""}</dd>`:""}
+    </dl>`;
+    const payQr=$("payQr"); payQr.classList.remove("hidden"); drawQr(payQr,v.address);
+  }catch(e){
+    $("payerBody").innerHTML=`<p class="bad"><b>Could not decrypt this invoice.</b> The link is incomplete or was altered — ask the sender for a fresh link.</p>`;
+  }
+}
+$("newBtn").addEventListener("click",()=>{ location.hash=""; location.reload(); });
+maybePayer();
+</script>
+</body>
+</html>
